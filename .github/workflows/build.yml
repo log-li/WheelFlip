@@ -1,0 +1,38 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build (csc via build.ps1)
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+
+      - name: Check artifacts
+        shell: pwsh
+        run: |
+          $ok = $true
+          foreach ($f in @("WheelFlip.ps1", "exe-build\WheelFlip.exe")) {
+            if (Test-Path $f) { Write-Host "OK   $f ($((Get-Item $f).Length) bytes)" }
+            else { Write-Host "MISS $f"; $ok = $false }
+          }
+          if (-not $ok) { exit 1 }
+
+      - name: Verify the embedded C# in WheelFlip.ps1 compiles
+        shell: pwsh
+        run: |
+          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          if (-not (Test-Path $csc)) { $csc = "C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe" }
+          & $csc /nologo /target:winexe /warn:4 /out:"$env:TEMP\ci_check.exe" `
+              /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll Program.cs
+          if ($LASTEXITCODE -ne 0) { throw "Program.cs failed to compile" }
+          Write-Host "Program.cs compiles cleanly"
