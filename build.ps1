@@ -1,4 +1,4 @@
-# Builds WheelFlip.
+﻿# Builds WheelFlip.
 #
 #   本机（开启 Smart App Control）可用的形态：
 #     WheelFlip.lnk  ->  powershell.exe（系统签名进程）静默启动 WheelFlip.ps1

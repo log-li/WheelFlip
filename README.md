@@ -1,5 +1,7 @@
 # WheelFlip
 
+[![build](https://github.com/log-li/WheelFlip/actions/workflows/build.yml/badge.svg)](https://github.com/log-li/WheelFlip/actions/workflows/build.yml)
+
 Toggle the mouse wheel direction on Windows with a mouse button — **no driver, no reboot, no admin**.
 
 Press the middle mouse button twice within 500 ms and the wheel flips between normal and inverted

@@ -12,10 +12,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # All .ps1 files are UTF-8 with BOM; this catches anyone who strips it,
+      # because Windows PowerShell 5.1 then parses Chinese text as ANSI and dies.
+      - name: Encoding / parse check (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $files = Get-ChildItem -Filter *.ps1
+          foreach ($f in $files) {
+            $bytes = [System.IO.File]::ReadAllBytes($f.FullName)
+            if (-not ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)) {
+              throw "$($f.Name) is missing the UTF-8 BOM"
+            }
+            $null = [scriptblock]::Create((Get-Content -Raw $f.FullName))
+            Write-Host "parsed OK: $($f.Name)"
+          }
+
       - name: Build (csc via build.ps1)
         shell: pwsh
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+          ./build.ps1
 
       - name: Check artifacts
         shell: pwsh
@@ -27,7 +42,7 @@ jobs:
           }
           if (-not $ok) { exit 1 }
 
-      - name: Verify the embedded C# in WheelFlip.ps1 compiles
+      - name: Compile Program.cs directly
         shell: pwsh
         run: |
           $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
