@@ -1,0 +1,7 @@
+# 运行产物 / 本地配置，不入库
+WheelFlip.ini
+WheelFlip.log
+exe-build/
+*.user
+.vs/
+WheelFlip.lnk
