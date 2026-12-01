@@ -55,6 +55,17 @@ namespace WheelFlip
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
+            // Never let an exception kill the process silently: log it instead.
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e)
+            {
+                Log.Write("UNHANDLED(UI): " + e.Exception);
+            };
+            AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e)
+            {
+                Log.Write("UNHANDLED(domain): " + e.ExceptionObject + " terminating=" + e.IsTerminating);
+            };
+
             try
             {
                 using (TrayApp app = new TrayApp())
@@ -65,7 +76,6 @@ namespace WheelFlip
             catch (Exception ex)
             {
                 Log.Write("FATAL " + ex);
-                MessageBox.Show(ex.ToString(), "WheelFlip 启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
@@ -387,7 +397,9 @@ namespace WheelFlip
             new System.Threading.AutoResetEvent(false);
         private Thread _wheelThread;
         private int _traceCount;
-        private long _lastHeartbeat = DateTime.UtcNow.Ticks;
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private long _lastBeatMs;
+        private int _beatCount;
         private Thread _watchdog;
 
         /// <summary>
@@ -473,10 +485,30 @@ Log.Write("step: hook installed");
 
             // Heartbeat + watchdog: a stuck hook callback would freeze the input pipeline,
             // and the only way out is for this process to die so the hook is released.
+            // Timing uses a MONOTONIC clock (Stopwatch/QPC), never DateTime: a sleep/resume
+            // or a system clock jump must not look like a stalled thread.
             _heartbeatTimer = new System.Windows.Forms.Timer();
             _heartbeatTimer.Interval = 500;
-            _heartbeatTimer.Tick += delegate { _lastHeartbeat = DateTime.UtcNow.Ticks; };
+            _heartbeatTimer.Tick += delegate { Beat(); };
             _heartbeatTimer.Start();
+            Beat();
+
+            // A sleep/resume resets the reference point explicitly as well.
+            try
+            {
+                Microsoft.Win32.SystemEvents.PowerModeChanged += delegate(object s, PowerModeChangedEventArgs e)
+                {
+                    if (e.Mode == PowerModes.Resume || e.Mode == PowerModes.StatusChange)
+                    {
+                        _lastBeatMs = _clock.ElapsedMilliseconds;
+                        Log.Write("power: " + e.Mode + " -> heartbeat reset");
+                    }
+                };
+            }
+            catch (Exception ex)
+            {
+                Log.Write("power hook failed: " + ex.Message);
+            }
 
             _watchdog = new Thread(WatchdogLoop);
             _watchdog.IsBackground = true;
@@ -501,6 +533,16 @@ Log.Write("step: hook installed");
                       + " session=" + Process.GetCurrentProcess().SessionId
                       + " user=" + Environment.UserName);
 
+            // Tell the user it is alive (otherwise a silent tray app looks "not running").
+            System.Windows.Forms.Timer hello = new System.Windows.Forms.Timer();
+            hello.Interval = 1200;
+            hello.Tick += delegate
+            {
+                hello.Stop();
+                ShowOsd(_inverted ? "WheelFlip 已启动 · 当前反向" : "WheelFlip 已启动 · 当前正常", _inverted);
+            };
+            hello.Start();
+
             // self-test hook: show the toast once so the OSD path can be verified
             if (Environment.GetEnvironmentVariable("WHEELFLIP_OSD_TEST") == "1")
             {
@@ -516,17 +558,42 @@ Log.Write("step: hook installed");
         }
 
         // ------------------------------------------------------------ hook
+        private void Beat()
+        {
+            _lastBeatMs = _clock.ElapsedMilliseconds;
+            _beatCount++;
+            if (_beatCount % 30 == 0) WriteAliveFile();   // ~every 15 s
+        }
+
+        private void WriteAliveFile()
+        {
+            try
+            {
+                string path = Path.Combine(AppPaths.Home, "WheelFlip.alive");
+                File.WriteAllText(path,
+                    DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss") + " UTC"
+                    + "  uptimeMs=" + _clock.ElapsedMilliseconds
+                    + "  session=" + Process.GetCurrentProcess().SessionId
+                    + "  inverted=" + _inverted + Environment.NewLine);
+            }
+            catch { }
+        }
+
         private void WatchdogLoop()
         {
+            long startedAt = _clock.ElapsedMilliseconds;
             while (true)
             {
                 Thread.Sleep(1000);
-                TimeSpan lag = TimeSpan.FromTicks(DateTime.UtcNow.Ticks - Interlocked.Read(ref _lastHeartbeat));
-                if (lag.TotalSeconds > 3.0)
+                long now = _clock.ElapsedMilliseconds;
+                if (now - startedAt < 15000) continue;     // never judge during startup
+
+                long lagMs = now - Interlocked.Read(ref _lastBeatMs);
+                if (lagMs > 8000)
                 {
                     try
                     {
-                        Log.Write("watchdog: UI/input thread stuck for " + lag.TotalSeconds.ToString("0.0")
+                        Log.Write("watchdog: UI/input thread stuck for " + (lagMs / 1000.0).ToString("0.0")
                                   + "s - exiting so the mouse hook is released");
                     }
                     catch { }
@@ -790,11 +857,18 @@ Log.Write("step: hook installed");
         // ------------------------------------------------------------ state
         private void Toggle()
         {
-            _inverted = !_inverted;
-            _cfg.Inverted = _inverted;
-            _cfg.Save();
-            UpdateUi(true);
-            if (_cfg.Beep) MessageBeep(0xFFFFFFFFu);
+            try
+            {
+                _inverted = !_inverted;
+                _cfg.Inverted = _inverted;
+                _cfg.Save();
+                UpdateUi(true);
+                if (_cfg.Beep) MessageBeep(0xFFFFFFFFu);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("toggle failed: " + ex);
+            }
         }
 
         private void UpdateUi(bool notify)
