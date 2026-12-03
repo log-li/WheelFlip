@@ -2,12 +2,13 @@
 #   [1/4] 结束正在运行的旧实例
 #   [2/4] 开机自启（HKCU\...\Run，失败则退回计划任务）
 #   [3/4] 桌面快捷方式（一键启动）
-#   [4/4] 保活计划任务（每 5 分钟检查一次，挂了自动拉起）+ 立即后台启动
+#   [4/4] 保活计划任务（每 5 分钟自检；经 wscript 启动，不闪窗）+ 立即后台启动
 # 任何一步失败都不会中断，会明确告诉你哪一步没成。
 $ErrorActionPreference = 'Continue'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ps1  = Join-Path $here 'WheelFlip.ps1'
 $ensure = Join-Path $here 'WheelFlip-Ensure.ps1'
+$ensureVbs = Join-Path $here 'WheelFlip-Ensure.vbs'
 $command = 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $ps1 + '"'
 $log = Join-Path $here 'WheelFlip.log'
 
@@ -85,14 +86,45 @@ try {
 Write-Host ""
 Write-Host "[4/4] 设置保活检查并启动 ..."
 $keepOk = $false
+
 if (Test-Path $ensure) {
-    $ensureCmd = 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $ensure + '"'
-    $out = schtasks /Create /TN "WheelFlip-Ensure" /SC MINUTE /MO 5 /RU "$env:USERNAME" /IT /F /TR $ensureCmd 2>&1
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "      已创建计划任务 WheelFlip-Ensure（每 5 分钟自检一次）"
-        $keepOk = $true
+    # 关键：用 wscript.exe 启动，而不是 powershell.exe。
+    # wscript 是 GUI 子系统宿主，任务运行时不会创建控制台窗口
+    # （powershell.exe -WindowStyle Hidden 仍会闪一下黑窗口）。
+    $useVbs = Test-Path $ensureVbs
+    $exe = if ($useVbs) { 'wscript.exe' } else { 'powershell.exe' }
+    $argLine = if ($useVbs) {
+        '"' + $ensureVbs + '"'
     } else {
-        Write-Host "      [失败] 保活任务: $out"
+        '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $ensure + '"'
+    }
+
+    $created = $false
+    try {
+        $action = New-ScheduledTaskAction -Execute $exe -Argument $argLine
+        $trigRepeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
+            -RepetitionInterval (New-TimeSpan -Minutes 5)
+        $trigLogon = New-ScheduledTaskTrigger -AtLogOn
+        $principal = New-ScheduledTaskPrincipal -UserId "$env:USERNAME" -LogonType Interactive -RunLevel Limited
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+            -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+        Register-ScheduledTask -TaskName 'WheelFlip-Ensure' -Action $action `
+            -Trigger @($trigRepeat, $trigLogon) -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
+        Write-Host "      已创建计划任务 WheelFlip-Ensure（每 5 分钟自检，经 wscript 启动，不弹窗）"
+        $created = $true
+        $keepOk = $true
+    } catch {
+        Write-Host "      [回退] 计划任务模块不可用: $($_.Exception.Message)"
+    }
+
+    if (-not $created) {
+        $out = schtasks /Create /TN "WheelFlip-Ensure" /SC MINUTE /MO 5 /RU "$env:USERNAME" /IT /F /TR ('wscript.exe "' + $ensureVbs + '"') 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "      已用 schtasks 创建 WheelFlip-Ensure（每 5 分钟）"
+            $keepOk = $true
+        } else {
+            Write-Host "      [失败] 保活任务: $out"
+        }
     }
 } else {
     Write-Host "      [跳过] 找不到 WheelFlip-Ensure.ps1"
@@ -114,17 +146,17 @@ for ($i = 0; $i -lt 20; $i++) {
 Write-Host ""
 Write-Host "=============================================="
 if ($started) {
-    Write-Host " 安装完成 ✅"
+    Write-Host " 安装完成"
     Write-Host "   托盘：绿色 = 正常方向，橙色 = 反向"
     Write-Host "   切换：连按两下中键；启动时鼠标旁会弹出提示"
-    Write-Host "   一键启动：桌面 WheelFlip.lnk（也可直接双击）"
+    Write-Host "   一键启动：桌面 WheelFlip.lnk"
     Write-Host "   开机自启：$(if ($autoOk) { '已设置' } else { '未设置' })"
-    Write-Host "   保活检查：$(if ($keepOk) { '每 5 分钟（挂了会自动拉起）' } else { '未设置' })"
+    Write-Host "   保活检查：$(if ($keepOk) { '每 5 分钟（经 wscript，不弹窗）' } else { '未设置' })"
     Write-Host ""
     Write-Host "   最近日志："
     Get-Content $log -Tail 4 | ForEach-Object { "     $_" }
 } else {
-    Write-Host " 启动失败 ❌"
+    Write-Host " 启动失败"
     Write-Host "   下面这段发给我："
     if (Test-Path $log) { Get-Content $log -Tail 12 | ForEach-Object { "     $_" } }
     else { Write-Host "     （没有生成 $log）" }
