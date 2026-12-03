@@ -33,6 +33,13 @@ $ErrorActionPreference = 'Stop'
 
 $here = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $env:WHEELFLIP_HOME = $here
+
+# boot markers: written BEFORE Add-Type so a failure here is still visible next time
+$bootLog = Join-Path $here 'WheelFlip.log'
+function Write-Boot([string]$m) {
+    try { Add-Content -Path $bootLog -Value ((Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff') + '  boot: ' + $m) -ErrorAction SilentlyContinue } catch { }
+}
+Write-Boot ('script start (ps ' + $PSVersionTable.PSVersion + ', pid ' + $PID + ')')
 $env:WHEELFLIP_AUTOSTART_CMD = 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + (Join-Path $here 'WheelFlip.ps1') + '"'
 
 $source = @'
@@ -42,10 +49,12 @@ __CLOSE__
 try {
     Add-Type -TypeDefinition $source -Language CSharp `
         -ReferencedAssemblies System.dll, System.Drawing.dll, System.Windows.Forms.dll
+    Write-Boot 'compiled ok'
     [WheelFlip.Program]::Start()
 }
 catch {
     $msg = $_.Exception.Message
+    Write-Boot ('FAILED: ' + $msg)
     try {
         Add-Type -AssemblyName System.Windows.Forms | Out-Null
         [System.Windows.Forms.MessageBox]::Show("WheelFlip 启动失败：`r`n`r`n$msg", "WheelFlip",

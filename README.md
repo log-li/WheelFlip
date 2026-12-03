@@ -40,8 +40,18 @@ powershell -ExecutionPolicy Bypass -File .\Install-WheelFlip.ps1
 ```
 
 `Install-WheelFlip.ps1` stops any running copy, registers a logon autostart entry
-(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, falls back to a scheduled task), and starts the
-app in the background — no console window stays open.
+(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, falls back to a scheduled task), creates a
+desktop shortcut, and registers a **5-minute keep-alive task** (`WheelFlip-Ensure`) that restarts the
+app if it is not running. It then starts the app in the background — no console window stays open.
+
+Why keep-alive: the process can be killed by external things (Task Manager, security software) and the
+logon autostart only fires at logon, not when the machine resumes from sleep. The scheduled task also
+covers resume, and recovers within 5 minutes.
+
+Liveness is easy to check: `WheelFlip.alive` (refreshed every 15 s) holds the last heartbeat;
+`WheelFlip.ensure.log` records every time the keep-alive had to restart the app; `WheelFlip.log` records
+boot-stage markers (`boot: script start`, `boot: compiled ok`, `UNHANDLED`, `watchdog`, `power:`) so a
+silent death is diagnosable.
 
 ## Usage / 用法
 
