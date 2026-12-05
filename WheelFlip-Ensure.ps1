@@ -5,6 +5,7 @@ $ErrorActionPreference = 'SilentlyContinue'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ps1  = Join-Path $here 'WheelFlip.ps1'
 $log  = Join-Path $here 'WheelFlip.ensure.log'
+$alive = Join-Path $here 'WheelFlip.alive'
 
 function Note([string]$m) {
     try { Add-Content -Path $log -Value ((Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + '  ' + $m) -ErrorAction SilentlyContinue } catch { }
@@ -14,27 +15,45 @@ function Note([string]$m) {
 if (-not (Test-Path $ps1)) { Note "skip: WheelFlip.ps1 not found"; exit 0 }
 
 # ---- 判断是否已经有实例在跑 ----
+# 心跳文件是主判据：程序每 ~15s 刷新一次。
+# 只看进程命令行会把别的会话里遗留的僵尸进程当成"还活着"，导致再也不启动。
 $running = $false
-
+$heartbeatOk = $false
 try {
-    $procs = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Stop
-    foreach ($p in $procs) {
-        if ($p.CommandLine -match 'WheelFlip\.ps1' -and $p.CommandLine -notmatch '(Install|Uninstall|Ensure)-WheelFlip') {
-            $running = $true
-            break
-        }
+    if (Test-Path $alive) {
+        $age = (Get-Date) - (Get-Item $alive).LastWriteTime
+        $heartbeatOk = ($age.TotalSeconds -ge -120) -and ($age.TotalSeconds -le 90)
     }
-} catch {
-    # CIM 不可用时退回到单实例互斥体判断
+} catch { }
+if ($heartbeatOk) { $running = $true }
+
+if (-not $running) {
+    # 心跳过期时，只认当前会话里真正存在的进程；旧会话的遗留进程不算。
+    $sessionId = (Get-Process -Id $PID).SessionId
     try {
-        $m = New-Object System.Threading.Mutex($false, 'WheelFlipTray_SingleInstance_v2')
-        $got = $m.WaitOne(0)
-        if (-not $got) { $running = $true } else { $m.ReleaseMutex() }
-        $m.Dispose()
-    } catch { }
+        $procs = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Stop
+        foreach ($p in $procs) {
+            if ($p.SessionId -ne $sessionId) { continue }
+            if ($p.CommandLine -match 'WheelFlip\.ps1' -and $p.CommandLine -notmatch '(Install|Uninstall|Ensure)-WheelFlip') {
+                $running = $true
+                break
+            }
+        }
+    } catch {
+        # CIM 不可用时退回到单实例互斥体判断
+        try {
+            $m = New-Object System.Threading.Mutex($false, 'WheelFlipTray_SingleInstance_v2')
+            $got = $m.WaitOne(0)
+            if (-not $got) { $running = $true } else { $m.ReleaseMutex() }
+            $m.Dispose()
+        } catch { }
+    }
 }
 
-if ($running) { exit 0 }
+if ($running) {
+    if (-not $heartbeatOk) { Note "process found but heartbeat stale - not starting duplicate" }
+    exit 0
+}
 
 Note "not running -> starting"
 Start-Process powershell.exe -ArgumentList @(

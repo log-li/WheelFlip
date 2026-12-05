@@ -596,16 +596,29 @@ Log.Write("step: hook installed");
                 if (now - startedAt < 15000) continue;     // never judge during startup
 
                 long lagMs = now - Interlocked.Read(ref _lastBeatMs);
-                if (lagMs > 8000)
+                if (lagMs <= 8000) continue;
+
+                // A sleep/resume can suspend the UI thread far longer than the watchdog
+                // interval while the monotonic clock keeps advancing. Do not treat a
+                // single huge lag as a hang: wait for the UI thread to catch up first.
+                // A genuinely stuck thread will never beat, and is still killed below.
+                Thread.Sleep(3000);
+                now = _clock.ElapsedMilliseconds;
+                lagMs = now - Interlocked.Read(ref _lastBeatMs);
+                if (lagMs <= 8000)
                 {
-                    try
-                    {
-                        Log.Write("watchdog: UI/input thread stuck for " + (lagMs / 1000.0).ToString("0.0")
-                                  + "s - exiting so the mouse hook is released");
-                    }
+                    try { Log.Write("watchdog: delayed heartbeat recovered (sleep/resume?)"); }
                     catch { }
-                    Environment.Exit(1);
+                    continue;
                 }
+
+                try
+                {
+                    Log.Write("watchdog: UI/input thread stuck for " + (lagMs / 1000.0).ToString("0.0")
+                              + "s - exiting so the mouse hook is released");
+                }
+                catch { }
+                Environment.Exit(1);
             }
         }
 

@@ -103,6 +103,18 @@ try {
     $icon.Save($fs)
     $fs.Close()
     $icon.Dispose()
+
+    # .NET writes planes=0 / bitCount=0 into the ICO directory entry. Some
+    # Explorer versions then refuse to render the icon on a shortcut. Patch
+    # the entry to the actual 4-bpp format described by the embedded DIB.
+    $icoBytes = [System.IO.File]::ReadAllBytes($icoPath)
+    if ($icoBytes.Length -gt 22) {
+        $icoBytes[10] = 1   # planes
+        $icoBytes[11] = 0
+        $icoBytes[12] = 4   # bit count
+        $icoBytes[13] = 0
+        [System.IO.File]::WriteAllBytes($icoPath, $icoBytes)
+    }
     $g.Dispose()
     $bmp.Dispose()
     "icon ok: $icoPath"
