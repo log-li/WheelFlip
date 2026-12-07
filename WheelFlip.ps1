@@ -754,18 +754,26 @@ Log.Write("step: hook installed");
                         return (IntPtr)1;
                     }
 
-                    // Flip in place: rewrite the wheel delta in the hook structure and pass
-                    // the event on. CallNextHookEx forwards the same lParam to the next hook
-                    // and to the window, so the target sees the reversed delta on a genuine
-                    // (non-injected) input event. This is why every application gets the same
-                    // direction - including programs that ignore synthetic SendInput events
-                    // (e.g. Task Manager) or read the wheel through their own input path.
-                    int flipped = unchecked((short)-delta);
-                    uint hi = unchecked((uint)(ushort)flipped) << 16;
-                    ms.mouseData = unchecked((ms.mouseData & 0x0000FFFF) | hi);
-                    Marshal.StructureToPtr(ms, lParam, false);
-                    Trace("flipped in place " + delta + " -> " + flipped);
-                    return CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
+                    // NOTE: a WH_MOUSE_LL hook cannot rewrite the event. The system hands the
+                    // original input to the target after the hook returns, so editing
+                    // MSLLHOOKSTRUCT has no visible effect (verified against the MS docs:
+                    // "the context switches back to the application that generated the event").
+                    // The only way to change the direction is to swallow the original event and
+                    // re-send a reversed one from a worker thread.
+                    // IMPORTANT: never call SendInput from inside a low-level hook - the callback
+                    // runs on the input-processing thread and injecting from there can deadlock
+                    // the whole input pipeline. Queue it instead.
+                    // Safety valve: if the worker cannot keep up, stop swallowing so the wheel
+                    // never dies completely (worst case it keeps the original direction).
+                    if (_pending.Count >= 8)
+                    {
+                        Trace("queue full, letting original through");
+                        return CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
+                    }
+                    _pending.Enqueue(-delta);
+                    _wheelSignal.Set();
+                    Trace("queued inverted " + (-delta));
+                    return (IntPtr)1; // swallow the original direction
                 }
 
                 if (msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP)
