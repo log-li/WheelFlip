@@ -75,6 +75,23 @@ start "" powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -
 '@
 [System.IO.File]::WriteAllText((Join-Path $here "WheelFlip.cmd"), $cmdText, [System.Text.Encoding]::ASCII)
 
+# ---------------------------------------------------------------- 2b) VBS 无窗口启动器
+# Windows 11 默认用 Windows Terminal 托管控制台，powershell.exe -WindowStyle Hidden
+# 对 Terminal 不生效，会弹出一个终端窗口；关掉它等于杀掉宿主进程，程序就停了。
+# wscript.exe 是 GUI 子系统宿主，不会创建任何控制台，再由它静默拉起 PowerShell。
+$vbsText = @'
+' WheelFlip launcher (no console window).
+' Shortcuts and the Run key start THIS file via wscript.exe, so no terminal
+' window is ever created and there is nothing for the user to accidentally close.
+Option Explicit
+Dim sh, base, cmd
+Set sh = CreateObject("WScript.Shell")
+base = Left(WScript.ScriptFullName, InStrRev(WScript.ScriptFullName, "\"))
+cmd = "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File """ & base & "WheelFlip.ps1"""
+sh.Run cmd, 0, False
+'@
+[System.IO.File]::WriteAllText((Join-Path $here "WheelFlip.vbs"), $vbsText, [System.Text.Encoding]::ASCII)
+
 # ---------------------------------------------------------------- 3) 图标
 $icoPath = Join-Path $here "WheelFlip.ico"
 try {
@@ -128,9 +145,11 @@ catch {
 try {
     $ws = New-Object -ComObject WScript.Shell
     $lnkPath = Join-Path $here "WheelFlip.lnk"
+    $vbsPath = Join-Path $here "WheelFlip.vbs"
     $sc = $ws.CreateShortcut($lnkPath)
-    $sc.TargetPath = $psExe
-    $sc.Arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $ps1Path + '"'
+    # Launch through wscript.exe so no console/terminal window is created.
+    $sc.TargetPath = Join-Path $env:SystemRoot "System32\wscript.exe"
+    $sc.Arguments = '"' + $vbsPath + '"'
     $sc.WorkingDirectory = $here
     $sc.WindowStyle = 7
     $sc.Description = 'WheelFlip - 鼠标滚轮方向一键切换'

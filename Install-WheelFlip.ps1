@@ -9,7 +9,11 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ps1  = Join-Path $here 'WheelFlip.ps1'
 $ensure = Join-Path $here 'WheelFlip-Ensure.ps1'
 $ensureVbs = Join-Path $here 'WheelFlip-Ensure.vbs'
-$command = 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $ps1 + '"'
+$launchVbs = Join-Path $here 'WheelFlip.vbs'
+# wscript.exe 是 GUI 子系统宿主：不会创建控制台/终端窗口。
+# 直接用 powershell.exe 启动时，Windows 11 的 Windows Terminal 会弹出一个终端，
+# 用户关掉它就会杀掉宿主进程，程序随之停止。
+$command = '"' + (Join-Path $env:SystemRoot 'System32\wscript.exe') + '" "' + $launchVbs + '"'
 $log = Join-Path $here 'WheelFlip.log'
 
 Write-Host "=============================================="
@@ -69,8 +73,8 @@ try {
     $lnk = Join-Path $desktop 'WheelFlip.lnk'
     $ws = New-Object -ComObject WScript.Shell
     $sc = $ws.CreateShortcut($lnk)
-    $sc.TargetPath = 'powershell.exe'
-    $sc.Arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $ps1 + '"'
+    $sc.TargetPath = Join-Path $env:SystemRoot 'System32\wscript.exe'
+    $sc.Arguments = '"' + $launchVbs + '"'
     $sc.WorkingDirectory = $here
     $sc.WindowStyle = 7
     $sc.Description = 'WheelFlip - 一键启动（连按两下中键切换滚轮方向）'
@@ -132,7 +136,12 @@ if (Test-Path $ensure) {
 
 if (Test-Path $log) { Remove-Item $log -Force -ErrorAction SilentlyContinue }
 try {
-    Start-Process powershell.exe -ArgumentList @('-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', $ps1)
+    if (Test-Path $launchVbs) {
+        # 通过 wscript 启动，避免弹出终端窗口
+        Start-Process wscript.exe -ArgumentList ('"' + $launchVbs + '"')
+    } else {
+        Start-Process powershell.exe -ArgumentList @('-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', $ps1)
+    }
 } catch {
     Write-Host "      [失败] 启动进程出错: $($_.Exception.Message)"
 }
