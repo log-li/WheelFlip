@@ -56,7 +56,15 @@ if ($running) {
 }
 
 Note "not running -> starting"
-Start-Process powershell.exe -ArgumentList @(
-    '-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', $ps1
-)
+# 必须通过 GUI 宿主 WheelFlip.vbs 拉起：直接 Start-Process powershell.exe 会创建控制台，
+# 而 Windows 11 的默认终端（Windows Terminal）不理会 -WindowStyle Hidden，于是开机就弹窗口。
+$launcher = Join-Path $here 'WheelFlip.vbs'
+$host32 = Join-Path $env:SystemRoot 'System32\wscript.exe'
+if ((Test-Path $launcher) -and (Test-Path $host32)) {
+    Start-Process -FilePath $host32 -ArgumentList ('"' + $launcher + '"') -WindowStyle Hidden
+} else {
+    Start-Process powershell.exe -ArgumentList @(
+        '-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', $ps1
+    ) -WindowStyle Hidden
+}
 exit 0
